@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SPC Report Pro - High Contrast Points</title>
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        :root { --bg-color: #f0f2f5; --card-bg: #ffffff; --text-color: #333; --border-color: #eaeaea; --label-color: #888; }
+        [data-theme="dark"] { --bg-color: #1a1a1a; --card-bg: #2d2d2d; --text-color: #e0e0e0; --border-color: #444; --label-color: #aaa; }
+
+        body { font-family: 'Segoe UI', Arial, sans-serif; margin: 20px; background: var(--bg-color); color: var(--text-color); position: relative; padding-bottom: 100px; transition: 0.3s; }
+        .mpe-label { position: absolute; top: 15px; right: 25px; font-size: 14px; font-weight: 600; color: var(--label-color); z-index: 5; }
+        .theme-btn { position: absolute; top: 15px; left: 25px; padding: 8px 15px; cursor: pointer; border-radius: 20px; border: 1px solid #ccc; background: var(--card-bg); color: var(--text-color); font-weight: bold; z-index: 10; }
+        
+        .container { max-width: 1600px; margin: auto; background: var(--card-bg); padding: 25px; border-radius: 15px; box-shadow: 0 5px 30px rgba(0,0,0,0.2); }
+        .header-box { text-align: center; margin-bottom: 25px; }
+        #mainPageTitle { font-size: 32px; font-weight: 800; color: #1a73e8; margin: 10px 0; }
+        
+        .control-row { display: grid; grid-template-columns: 1fr 1fr 2.5fr 50px; gap: 15px; padding: 15px; margin-bottom: 15px; background: rgba(0,0,0,0.03); border: 1px solid var(--border-color); border-radius: 8px; }
+        .group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-size: 11px; font-weight: bold; color: var(--label-color); text-transform: uppercase; }
+        
+        .search-input { padding: 8px; border: 1px solid var(--border-color); border-bottom: none; border-radius: 4px 4px 0 0; background: var(--card-bg); color: var(--text-color); outline: none; }
+        .dim-checkbox-list { height: 120px; overflow-y: auto; border: 1px solid var(--border-color); background: var(--card-bg); padding: 5px; }
+        .dim-item { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px; cursor: pointer; }
+        .dim-item:hover { background: rgba(26, 115, 232, 0.1); }
+
+        .tables-container { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 30px; }
+        .table-wrap { min-width: 600px; flex: 1; overflow-x: auto; }
+        .spc-table { width: 100%; border-collapse: collapse; background: var(--card-bg); font-size: 12px; }
+        .spc-table th { background: #1a73e8; color: white; padding: 10px; text-align: left; }
+        .spc-table td { border: 1px solid var(--border-color); padding: 8px; color: var(--text-color); }
+        .cpk-red { color: #ff4d4d !important; font-weight: bold; }
+
+        .footer-actions { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card-bg); padding: 15px; border-top: 1px solid var(--border-color); display: flex; justify-content: center; gap: 20px; z-index: 100; }
+        .btn { border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        .btn-add { background: #1a73e8; color: white; }
+        .btn-export-img { background: #34a853; color: white; }
+        .btn-export-xls { background: #fbbc05; color: white; }
+        .btn-remove { background: #ea4335; color: white; padding: 5px; margin-top: 28px; }
+    </style>
+</head>
+<body data-theme="light">
+
+<button class="theme-btn" onclick="toggleTheme()">🌓 Switch Theme</button>
+<div class="mpe-label">Small Display MPE</div>
+
+<div class="container">
+    <div class="header-box">
+        <h1 id="mainPageTitle">SPC Report Auto-plot</h1>
+        <button class="btn btn-add" onclick="addNewRow()">Add Comparison Row +</button>
+    </div>
+    
+    <div id="controlContainer"></div>
+    <div id="plot"></div>
+    <div id="tablesContainer" class="tables-container"></div>
+</div>
+
+<div class="footer-actions">
+    <button class="btn btn-export-img" onclick="exportPlot()">📸 Export Plot (PNG)</button>
+    <button class="btn btn-export-xls" onclick="exportToExcel()">📊 Export Table (Excel)</button>
+</div>
+
+<script>
+    let rowOrder = []; 
+    const rowStates = {};
+
+    function toggleTheme() {
+        const body = document.body;
+        body.setAttribute('data-theme', body.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+        updateUI(); 
+    }
+
+    addNewRow();
+
+    function addNewRow() {
+        const rowId = `row-${Date.now()}`;
+        rowOrder.push(rowId);
+        const container = document.getElementById('controlContainer');
+        const rowDiv = document.createElement('div');
+        rowDiv.className = 'control-row';
+        rowDiv.id = rowId;
+        rowDiv.innerHTML = `
+            <div class="group"><label>Upload File</label><input type="file" onchange="handleFileUpload(event, '${rowId}')" accept=".xlsx, .xls"></div>
+            <div class="group"><label>Sheet</label><select class="sheet-select" onchange="handleSheetChange(event, '${rowId}')" disabled><option>-- Upload First --</option></select></div>
+            <div class="group">
+                <label>SPC Items (Select in Order)</label>
+                <input type="text" class="search-input" placeholder="Search..." oninput="filterDims('${rowId}')" id="search-${rowId}">
+                <div class="dim-checkbox-list" id="list-${rowId}"></div>
+            </div>
+            <button class="btn-remove" onclick="removeRow('${rowId}')">✕</button>
+        `;
+        container.appendChild(rowDiv);
+        rowStates[rowId] = { workbook: null, data: [], maps: {}, allDims: [], fileName: "", selectionOrder: [] };
+    }
+
+    function removeRow(rowId) {
+        if (rowOrder.length <= 1) return;
+        document.getElementById(rowId).remove();
+        rowOrder = rowOrder.filter(id => id !== rowId);
+        delete rowStates[rowId];
+        updateUI();
+    }
+
+    function handleFileUpload(e, rowId) {
+        const file = e.target.files[0];
+        if (!file) return;
+        rowStates[rowId].fileName = file.name;
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            const data = new Uint8Array(evt.target.result);
+            rowStates[rowId].workbook = XLSX.read(data, {type: 'array'});
+            const sheetSelect = document.getElementById(rowId).querySelector('.sheet-select');
+            sheetSelect.innerHTML = '<option value="">-- Select Sheet --</option>';
+            rowStates[rowId].workbook.SheetNames.forEach(name => {
+                const opt = document.createElement('option'); opt.value = name; opt.innerText = name;
+                sheetSelect.appendChild(opt);
+            });
+            sheetSelect.disabled = false;
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function handleSheetChange(e, rowId) {
+        const sheetName = e.target.value;
+        if (!sheetName) return;
+        const state = rowStates[rowId];
+        const ws = state.workbook.Sheets[sheetName];
+        state.data = XLSX.utils.sheet_to_json(ws, {header: 1});
+        state.selectionOrder = [];
+
+        const maps = { nominal: -1, usl: -1, lsl: -1, cpk: -1, dimNo: -1, descRowIdx: -1, distType: -1, dataStartRow: -1, dimColIdx: -1 };
+        
+        state.data.forEach((row, idx) => {
+            if (!row) return;
+            row.forEach((cell, colIdx) => {
+                const txt = String(cell || "").toUpperCase().trim();
+                if (txt.includes("DIM. NO.") && maps.dimNo === -1) { 
+                    maps.dimNo = idx; 
+                    maps.dimColIdx = colIdx; 
+                }
+                if (txt.includes("DIMENSION DESCRIPTION") && maps.descRowIdx === -1) maps.descRowIdx = idx;
+                if ((txt === "NOMINAL" || txt === "NOMINAL DIM.") && maps.nominal === -1) maps.nominal = idx;
+                if (txt === "USL" && maps.usl === -1) maps.usl = idx;
+                if (txt === "LSL" && maps.lsl === -1) maps.lsl = idx;
+                if (txt === "CPK" && maps.cpk === -1) maps.cpk = idx;
+                if (txt.includes("DISTRIBUTION TYPE") && maps.distType === -1) maps.distType = idx;
+            });
+        });
+
+        if (maps.dimNo !== -1) {
+            for (let i = maps.dimNo + 1; i < state.data.length; i++) {
+                if (String(state.data[i]?.[maps.dimColIdx] || "").trim() === "1") { 
+                    maps.dataStartRow = i; 
+                    break; 
+                }
+            }
+            state.allDims = [];
+            const rowArr = state.data[maps.dimNo] || [];
+            for (let j = maps.dimColIdx + 1; j < rowArr.length; j++) {
+                if (rowArr[j]) state.allDims.push({ index: j, name: String(rowArr[j]) });
+            }
+        }
+        
+        state.maps = maps;
+        renderCheckboxList(rowId);
+        updateUI();
+    }
+
+    function renderCheckboxList(rowId, filter = "") {
+        const state = rowStates[rowId];
+        const listDiv = document.getElementById(`list-${rowId}`);
+        listDiv.innerHTML = "";
+        state.allDims.filter(d => d.name.toLowerCase().includes(filter.toLowerCase())).forEach(dim => {
+            const div = document.createElement('div');
+            div.className = 'dim-item';
+            const isChecked = state.selectionOrder.some(s => s.index === dim.index);
+            div.innerHTML = `<input type="checkbox" value="${dim.index}" ${isChecked ? 'checked' : ''}> <span>${dim.name}</span>`;
+            
+            div.querySelector('input').onchange = (e) => {
+                if (e.target.checked) state.selectionOrder.push({ index: parseInt(e.target.value), name: dim.name });
+                else state.selectionOrder = state.selectionOrder.filter(s => s.index !== parseInt(e.target.value));
+                updateUI();
+            };
+            listDiv.appendChild(div);
+        });
+    }
+
+    function filterDims(rowId) { renderCheckboxList(rowId, document.getElementById(`search-${rowId}`).value); }
+
+    function updateUI() { updatePlot(); renderTables(); }
+
+    function updatePlot() {
+        const traces = []; const layoutShapes = []; const annotations = [];
+        let currentXIndex = 0;
+        const isDark = document.body.getAttribute('data-theme') === 'dark';
+
+        rowOrder.forEach((rowId, visualIndex) => {
+            const state = rowStates[rowId];
+            if (!state.selectionOrder.length) return;
+
+            if (visualIndex > 0 && currentXIndex > 0) {
+                layoutShapes.push({
+                    type: 'line', xref: 'x', yref: 'paper',
+                    x0: currentXIndex - 0.5, x1: currentXIndex - 0.5, y0: 0, y1: 1,
+                    line: { color: isDark ? '#666' : '#ccc', width: 2 }
+                });
+            }
+
+            state.selectionOrder.forEach(sel => {
+                const colIdx = sel.index;
+                const data = state.data; const maps = state.maps;
+                let dataPoints = [];
+                const startRow = maps.dataStartRow !== -1 ? maps.dataStartRow : 38; 
+                for (let i = startRow; i < data.length; i++) {
+                    let v = parseFloat(data[i]?.[colIdx]);
+                    if (!isNaN(v)) dataPoints.push(v);
+                }
+
+                const getVal = (r) => (r !== -1 && data[r]) ? data[r][colIdx] : null;
+                const distType = String(getVal(maps.distType) || "").toUpperCase().trim();
+                const nominal = parseFloat(getVal(maps.nominal));
+                const usl = parseFloat(getVal(maps.usl));
+                const lsl = parseFloat(getVal(maps.lsl));
+                const cpkValRaw = parseFloat(getVal(maps.cpk));
+                const cpkVal = !isNaN(cpkValRaw) ? cpkValRaw.toFixed(3) : "N/A";
+
+                const count = dataPoints.length;
+                const mean = count > 0 ? dataPoints.reduce((a, b) => a + b, 0) / count : 0;
+                const stdDev = count > 1 ? Math.sqrt(dataPoints.map(x => Math.pow(x - mean, 2)).reduce((a, b) => a + b) / (count - 1)) : 0;
+                
+                let cp = "N/A";
+                if (!isNaN(usl) && !isNaN(lsl) && stdDev !== 0) {
+                    cp = ((usl - lsl) / (6 * stdDev)).toFixed(3);
+                }
+
+                const drift = !isNaN(nominal) ? (mean - nominal).toFixed(3) : "N/A";
+                
+                let pTolPos = "N/A";
+                let pTolNeg = "N/A";
+                if (!isNaN(nominal)) {
+                    const pUSL = mean + (1.33 * 3 * stdDev);
+                    const pLSL = mean - (1.33 * 3 * stdDev);
+                    pTolPos = (pUSL - nominal).toFixed(3);
+                    pTolNeg = (nominal - pLSL).toFixed(3);
+                }
+
+                // 核心改动：marker 颜色跟随主题
+                traces.push({
+                    y: dataPoints, type: 'box', 
+                    name: `G${visualIndex+1}: ${sel.name}`, 
+                    boxpoints: 'all', jitter: 0.3, pointpos: 0,
+                    marker: { 
+                        size: 4, 
+                        color: isDark ? '#ffffff' : '#000000', // 暗黑模式白点，亮色模式黑点
+                        opacity: 1 // 取消透明度，实现实心效果
+                    },
+                    line: { color: isDark ? '#fff' : '#333', width: 1.5 },
+                    fillcolor: 'rgba(0,0,0,0)',
+                    offsetgroup: `${rowId}_${sel.index}`,
+                    hovertemplate: 
+                        `<b>${sel.name}</b><br>` +
+                        `Samples: ${count}<br>` +
+                        `Mean: ${mean.toFixed(3)}<br>` +
+                        `Mean Drift: ${drift}<br>` +
+                        `StdDev: ${stdDev.toFixed(3)}<br>` +
+                        `Cp: ${cp}<br>` +
+                        `Cpk: ${cpkVal}<br>` +
+                        `------------------<br>` +
+                        `Proposed +Tol (vs Nom): ${pTolPos}<br>` +
+                        `Proposed -Tol (vs Nom): ${pTolNeg}` +
+                        `<extra></extra>`
+                });
+
+                const x0 = currentXIndex - 0.4; const x1 = currentXIndex + 0.4;
+                const labelColor = isDark ? '#fff' : '#666';
+
+                if (distType.includes("DOUBLE") && !isNaN(nominal)) {
+                    addLine(layoutShapes, annotations, nominal, 'green', `Nom:${nominal.toFixed(3)}`, x0, x1, currentXIndex, 'solid', 'green');
+                }
+                if ((distType.includes("DOUBLE") || distType.includes("USL")) && !isNaN(usl)) {
+                    addLine(layoutShapes, annotations, usl, 'red', `USL:${usl.toFixed(3)}`, x0, x1, currentXIndex, 'dash', labelColor);
+                }
+                if ((distType.includes("DOUBLE") || distType.includes("LSL")) && !isNaN(lsl)) {
+                    addLine(layoutShapes, annotations, lsl, 'red', `LSL:${lsl.toFixed(3)}`, x0, x1, currentXIndex, 'dash', labelColor);
+                }
+
+                annotations.push({
+                    x: currentXIndex, y: 0, yref: 'paper', text: `<b>Cpk: ${cpkVal}</b>`,
+                    showarrow: false, yanchor: 'top', yshift: -40, 
+                    font: { color: isDark ? 'white' : 'black', size: 11 }
+                });
+
+                dataPoints.forEach(p => {
+                    const isOut = (distType.includes("DOUBLE") && (p > usl || p < lsl)) ||
+                                  (distType.includes("USL") && p > usl) ||
+                                  (distType.includes("LSL") && p < lsl);
+                    if (isOut) {
+                        annotations.push({ x: currentXIndex, y: p, text: '', showarrow: true, arrowhead: 2, arrowcolor: 'red', ax: 20, ay: 0 });
+                    }
+                });
+
+                currentXIndex++;
+            });
+        });
+
+        Plotly.newPlot('plot', traces, {
+            yaxis: { title: 'Measurement', tickformat: '.3f', gridcolor: isDark ? '#444' : '#eee', color: isDark ? '#fff' : '#333' },
+            xaxis: { color: isDark ? '#fff' : '#333', showgrid: false },
+            shapes: layoutShapes, annotations: annotations, showlegend: false,
+            paper_bgcolor: isDark ? '#2d2d2d' : '#fff', plot_bgcolor: 'rgba(0,0,0,0)',
+            margin: { b: 100, t: 40 }
+        }, {responsive: true});
+    }
+
+    function addLine(shapes, notes, val, lineColor, label, x0, x1, xRef, dash, textColor) {
+        shapes.push({ type: 'line', x0: x0, x1: x1, y0: val, y1: val, line: { color: lineColor, width: 1.2, dash: dash } });
+        notes.push({ x: xRef, y: val, text: label, showarrow: false, yanchor: 'bottom', xanchor: 'center', font: { color: textColor, size: 9 } });
+    }
+
+    function renderTables() {
+        const container = document.getElementById('tablesContainer');
+        container.innerHTML = "";
+        rowOrder.forEach(rowId => {
+            const state = rowStates[rowId];
+            if (!state.data.length) return;
+            const wrap = document.createElement('div');
+            wrap.className = 'table-wrap';
+            wrap.innerHTML = `<p style="font-weight:bold; margin-top:20px;">File: ${state.fileName}</p>`;
+            let html = `<table class="spc-table"><tr><th>Dim. No.</th><th>Description</th><th>Nominal</th><th>USL</th><th>LSL</th><th>Cpk</th></tr>`;
+            state.allDims.forEach(dim => {
+                const idx = dim.index; const m = state.maps; const d = state.data;
+                const cpk = parseFloat(d[m.cpk]?.[idx]);
+                const desc = m.descRowIdx !== -1 ? String(d[m.descRowIdx]?.[idx] || "").trim() : "";
+                html += `<tr><td>${dim.name}</td><td>${desc}</td>
+                    <td>${!isNaN(parseFloat(d[m.nominal]?.[idx])) ? parseFloat(d[m.nominal][idx]).toFixed(3) : '-'}</td>
+                    <td>${!isNaN(parseFloat(d[m.usl]?.[idx])) ? parseFloat(d[m.usl][idx]).toFixed(3) : '-'}</td>
+                    <td>${!isNaN(parseFloat(d[m.lsl]?.[idx])) ? parseFloat(d[m.lsl][idx]).toFixed(3) : '-'}</td>
+                    <td class="${cpk < 1.33 ? 'cpk-red' : ''}">${isNaN(cpk) ? 'N/A' : cpk.toFixed(3)}</td></tr>`;
+            });
+            wrap.innerHTML += html + `</table>`;
+            container.appendChild(wrap);
+        });
+    }
+
+    function exportPlot() { Plotly.downloadImage('plot', { format: 'png', width: 1600, height: 900, filename: 'SPC_Report' }); }
+
+    function exportToExcel() {
+        const wb = XLSX.utils.book_new();
+        rowOrder.forEach(rowId => {
+            const state = rowStates[rowId];
+            const wsData = [["Dim. No.", "Description", "Nominal", "USL", "LSL", "Cpk"]];
+            state.allDims.forEach(dim => {
+                const idx = dim.index; const m = state.maps; const d = state.data;
+                const desc = m.descRowIdx !== -1 ? String(d[m.descRowIdx]?.[idx] || "").trim() : "";
+                wsData.push([dim.name, desc, d[m.nominal]?.[idx], d[m.usl]?.[idx], d[m.lsl]?.[idx], d[m.cpk]?.[idx]]);
+            });
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(wsData), (state.fileName || "Sheet").substring(0,25));
+        });
+        XLSX.writeFile(wb, "SPC_Full_Summary.xlsx");
+    }
+</script>
+</body>
+</html>

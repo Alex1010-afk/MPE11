@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Watch FC Inner Profile Analysis - Large View</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@2.2.1/dist/chartjs-plugin-annotation.min.js"></script>
+    <style>
+        :root {
+            --bg-white: #ffffff;
+            --apple-gray: #f5f5f7;
+            --border-gray: #d2d2d7;
+            --text-dark: #1d1d1f;
+            --accent-blue: #007aff;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+            background-color: var(--bg-white);
+            color: var(--text-dark);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        .header { text-align: center; margin-bottom: 20px; }
+        .config-panel {
+            background: var(--apple-gray);
+            padding: 15px 30px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            display: flex;
+            gap: 25px;
+            align-items: center;
+            border: 1px solid var(--border-gray);
+            position: sticky;
+            top: 10px;
+            z-index: 100;
+        }
+        .config-panel input[type="number"] {
+            background: white;
+            border: 1px solid var(--border-gray);
+            padding: 8px 12px;
+            border-radius: 8px;
+            width: 80px;
+            text-align: center;
+        }
+        /* 新增颜色选择器样式 */
+        .config-panel input[type="color"] {
+            border: none;
+            width: 40px;
+            height: 30px;
+            cursor: pointer;
+            background: none;
+            vertical-align: middle;
+        }
+        .drop-zones-container {
+            display: flex;
+            gap: 20px;
+            width: 95%;
+            max-width: 1800px;
+            margin-bottom: 30px;
+        }
+        .drop-zone {
+            flex: 1;
+            border: 2px dashed var(--border-gray);
+            border-radius: 18px;
+            padding: 30px;
+            cursor: pointer;
+            background: var(--apple-gray);
+            text-align: center;
+            transition: all 0.2s ease;
+        }
+        .drop-zone:hover { border-color: var(--accent-blue); background: #f0f7ff; }
+        
+        .chartContainer {
+            width: 98%;
+            max-width: 1800px;
+            height: 80vh;
+            min-height: 600px;
+            background: white;
+            padding: 30px;
+            border-radius: 16px;
+            border: 1px solid var(--border-gray);
+            margin-bottom: 50px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        }
+        canvas { width: 100% !important; height: 100% !important; }
+        .info { margin-top: 15px; font-size: 12px; color: #86868b; padding-bottom: 50px; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Watch FC Inner Profile Analysis</h1>
+    <p>Enhanced Visualization Mode (Large Chart)</p>
+</div>
+
+<div class="config-panel">
+    <div>
+        <label>Spec Range: </label>
+        <input type="number" id="specInput" value="0.13" step="0.01">
+    </div>
+    <div>
+        <label>G1 Color: </label>
+        <input type="color" id="g1ColorPicker" value="#787878">
+    </div>
+    <div>
+        <label for="showArrows">Show Arrows:</label>
+        <input type="checkbox" id="showArrows" checked>
+    </div>
+    <div id="statusText" style="font-size: 13px; color: var(--accent-blue); font-weight: 600;">Ready</div>
+</div>
+
+<div class="drop-zones-container">
+    <div class="drop-zone" id="dropZone1" onclick="document.getElementById('fileInput1').click()">
+        <p><b>Group 1</b>: Drag & Drop</p>
+        <input type="file" id="fileInput1" multiple accept=".csv" style="display: none;">
+    </div>
+    <div class="drop-zone" id="dropZone2" onclick="document.getElementById('fileInput2').click()">
+        <p><b>Group 2 (Blue)</b>: Drag & Drop</p>
+        <input type="file" id="fileInput2" multiple accept=".csv" style="display: none;">
+    </div>
+</div>
+
+<div id="chartsHost" style="width: 100%; display: flex; flex-direction: column; align-items: center;"></div>
+
+<div class="info">
+    * Charts scale to 80% of your screen height. Use the scrollbar to navigate between positions.
+</div>
+
+<script>
+    const fileInput1 = document.getElementById('fileInput1');
+    const fileInput2 = document.getElementById('fileInput2');
+    const specInput = document.getElementById('specInput');
+    const g1ColorPicker = document.getElementById('g1ColorPicker'); // 获取颜色选择器
+    const showArrowsCheckbox = document.getElementById('showArrows');
+    const chartsHost = document.getElementById('chartsHost');
+    let fileGroup1 = [];
+    let fileGroup2 = [];
+    let charts = [];
+
+    function createChart(canvas, datasets = [], annotations = [], title) {
+        return new Chart(canvas.getContext('2d'), {
+            type: 'scatter',
+            data: { datasets: datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: {
+                    title: { 
+                        display: true, 
+                        text: title, 
+                        font: { size: 22, weight: 'bold' },
+                        padding: { bottom: 20 }
+                    },
+                    legend: { 
+                        position: 'right', 
+                        labels: { boxWidth: 15, font: { size: 12 }, padding: 15 } 
+                    },
+                    annotation: { annotations: annotations }
+                },
+                scales: {
+                    x: { 
+                        type: 'linear', 
+                        title: { display: true, text: 'X Position (mm)', font: { size: 14, weight: 600 } },
+                        grid: { color: '#f0f0f2' } 
+                    },
+                    y: { 
+                        title: { display: true, text: 'Z Position (mm)', font: { size: 14, weight: 600 } },
+                        grid: { color: '#f0f0f2' }
+                    }
+                }
+            }
+        });
+    }
+
+    function generateChartDOM(id) {
+        const container = document.createElement('div');
+        container.className = 'chartContainer';
+        const canvas = document.createElement('canvas');
+        canvas.id = id;
+        container.appendChild(canvas);
+        chartsHost.appendChild(container);
+        return canvas;
+    }
+
+    function findClosestTheo(theo, targetX) {
+        let low = 0, high = theo.length - 1;
+        while (low < high) {
+            let mid = Math.floor((low + high) / 2);
+            if (theo[mid].x < targetX) low = mid + 1;
+            else high = mid;
+        }
+        return theo[low];
+    }
+
+    async function processFiles() {
+        charts.forEach(c => c.destroy());
+        charts = [];
+        chartsHost.innerHTML = '';
+        
+        const allFiles = [...fileGroup1, ...fileGroup2];
+        if (allFiles.length === 0) return;
+
+        const spec = parseFloat(specInput.value) || 0;
+        const g1Color = g1ColorPicker.value; // 获取当前选中的 G1 颜色
+        const arrowOffset = 0.05;
+        let masterTheo = null;
+
+        const firstFileWithData = allFiles.find(f => f.data.length > 0);
+        if (firstFileWithData) {
+            const theoData = firstFileWithData.data.filter(r => r.THEO_X !== undefined && r.THEO_Z !== undefined);
+            if (theoData.length > 0) {
+                masterTheo = theoData.map(r => ({ x: r.THEO_X, y: r.THEO_Z })).sort((a,b) => a.x - b.x);
+            }
+        }
+
+        const analyzeAndDraw = (files, canvas, title) => {
+            const allDatasets = [];
+            const allAnnotations = [];
+
+            if (masterTheo) {
+                allDatasets.push({
+                    label: 'THEO Center', data: masterTheo, borderColor: '#28a745', borderWidth: 3, showLine: true, pointRadius: 0, order: -2
+                }, {
+                    label: 'Upper Limit', data: masterTheo.map(p => ({ x: p.x, y: p.y + (spec / 2) })), borderColor: '#dc3545', borderWidth: 2, borderDash: [6, 4], showLine: true, pointRadius: 0, order: -1
+                }, {
+                    label: 'Lower Limit', data: masterTheo.map(p => ({ x: p.x, y: p.y - (spec / 2) })), borderColor: '#dc3545', borderWidth: 2, borderDash: [6, 4], showLine: true, pointRadius: 0, order: -1
+                });
+            }
+
+            files.forEach(file => {
+                const isG2 = fileGroup2.includes(file);
+                // 修改点：如果是 G2 使用蓝色，如果是 G1 使用选择器的颜色
+                const color = isG2 ? 'rgba(0, 122, 255, 0.8)' : g1Color;
+                
+                const measData = file.data
+                    .filter(r => r.MEAS_X !== undefined && r.MEAS_Z !== undefined)
+                    .map(r => ({ x: r.MEAS_X, y: r.MEAS_Z }))
+                    .sort((a, b) => a.x - b.x);
+
+                if (measData.length > 0) {
+                    allDatasets.push({ 
+                        label: `${isG2?'G2':'G1'}-${file.name}`, 
+                        data: measData, 
+                        borderColor: color, 
+                        borderWidth: 2, 
+                        showLine: true, 
+                        pointRadius: 0 
+                    });
+
+                    if (masterTheo && showArrowsCheckbox.checked) {
+                        let currentCluster = [];
+                        measData.forEach((point, idx) => {
+                            const closestTheo = findClosestTheo(masterTheo, point.x);
+                            const dev = point.y - closestTheo.y;
+                            const isOut = Math.abs(dev) > (spec / 2);
+                            
+                            if (isOut) {
+                                currentCluster.push({ x: point.x, y: point.y, absDev: Math.abs(dev), type: dev > 0 ? 'UP' : 'LOW' });
+                            }
+                            
+                            if (!isOut || idx === measData.length - 1) {
+                                if (currentCluster.length > 0) {
+                                    const peak = currentCluster.reduce((prev, curr) => curr.absDev > prev.absDev ? curr : prev);
+                                    allAnnotations.push({ 
+                                        type: 'line', 
+                                        xMin: peak.x, xMax: peak.x, 
+                                        yMin: peak.y + (peak.type === 'UP' ? arrowOffset : -arrowOffset), 
+                                        yMax: peak.y, 
+                                        borderColor: '#ff4d4f', 
+                                        borderWidth: 2, 
+                                        arrowHeads: { end: { display: true, length: 10, width: 8, fillColor: '#ff4d4f' } } 
+                                    });
+                                    currentCluster = [];
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+
+            charts.push(createChart(canvas, allDatasets, allAnnotations, title));
+        };
+
+        analyzeAndDraw(allFiles, generateChartDOM('overallChart'), 'Overall Analysis (All Data)');
+
+        const positions = [...new Set(allFiles.map(f => f.position))].sort((a,b) => a-b);
+        positions.forEach(pos => {
+            if (pos === 'N/A') return;
+            analyzeAndDraw(allFiles.filter(f => f.position === pos), generateChartDOM(`chart-pos-${pos}`), `Position ${pos} Detailed Profile`);
+        });
+
+        document.getElementById('statusText').innerText = `Analysis Complete (${allFiles.length} files)`;
+    }
+
+    async function handleFileSelect(e, group) {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+        document.getElementById('statusText').innerText = 'Loading CSVs...';
+        
+        const fileData = [];
+        for (const file of files) {
+            const positionMatch = file.name.match(/SCN(\d+)/);
+            const position = positionMatch ? positionMatch[1] : 'N/A';
+            const data = await new Promise(resolve => {
+                Papa.parse(file, { header: true, dynamicTyping: true, skipEmptyLines: true, complete: res => resolve(res.data) });
+            });
+            fileData.push({ name: file.name, data: data, position: position });
+        }
+
+        if (group === 1) fileGroup1 = fileData;
+        else fileGroup2 = fileData;
+        processFiles();
+    }
+
+    fileInput1.onchange = (e) => handleFileSelect(e, 1);
+    fileInput2.onchange = (e) => handleFileSelect(e, 2);
+    specInput.oninput = processFiles;
+    g1ColorPicker.oninput = processFiles; // 监听颜色变化并实时更新图表
+    showArrowsCheckbox.onchange = processFiles;
+</script>
+
+</body>
+</html>
